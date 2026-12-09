@@ -30,10 +30,15 @@ export const api = {
     pull: () => request("/chronicle/pull", { method: "POST" }),
   },
   casewell: {
-    pull: (casewellId: string) =>
-      request("/casewell/pull", {
+    search: (query: string, pageSize?: number, cursor?: string) =>
+      request("/casewell/search", {
         method: "POST",
-        body: JSON.stringify({ casewellId }),
+        body: JSON.stringify({ query, pageSize, cursor }),
+      }),
+    import: (cases: unknown[]) =>
+      request("/casewell/import", {
+        method: "POST",
+        body: JSON.stringify({ cases }),
       }),
   },
   sync: {

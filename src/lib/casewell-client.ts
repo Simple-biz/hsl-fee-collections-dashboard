@@ -14,7 +14,10 @@ function headers(): HeadersInit {
 }
 
 async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${BASE_URL}${path}`, { headers: headers(), signal });
+  const res = await fetch(`${BASE_URL}${path}`, {
+    headers: headers(),
+    signal: signal ?? AbortSignal.timeout(30_000),
+  });
   if (!res.ok) {
     throw new Error(`Casewell API error: ${res.status} ${path}`);
   }
@@ -22,46 +25,80 @@ async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 // ============================================================================
-// Types — only the fields the fee collections team needs.
+// Raw API types
 // ============================================================================
 
-export interface CasewellClientRow {
+// List endpoint items are richer than the detail endpoint for clinical fields.
+// Always prefer these for case import; use CasewellClientDetail for admin-only
+// lookups (roster, invalid_ssn, probe counts, etc.).
+export interface CasewellListItem {
   id: number;
   claimant_name: string;
+  first_name: string;
+  last_name: string;
   ssn_last4: string | null;
-  level: string | null;
-  status: string | null;
-  claim_type: string | null;
-  assigned_user_name: string | null;
-  /** The Chronicle client id this case was migrated from. */
   legacy_client_id: number | null;
+  claimant_phone: string | null;
+  claimant_phone_kind: string | null;
+  claimant_phone_state: string | null;
+  level: string | null;
+  claim_type: string | null;
+  last_change_date: string | null;
+  alleged_onset_date: string | null;
+  application_date: string | null;
+  last_insured_date: string | null;
+  dob: string | null;
+  case_document_count: number;
+  exhibit_count: number;
+  multimedia_count: number;
+  source: string | null;
+  scraped_at: string | null;
+  ssa_account_id: number | null;
+  ssa_account_name: string | null;
+  appointed_accounts: { id: number; name: string; is_primary: boolean }[];
+  full_ssn_set: boolean;
+  assigned_user_id: number | null;
+  assigned_user_name: string | null;
+  assigned_user_org_roles: string | null;
+  status: string | null;
+  status_date: string | null;
+  office: string | null;
+  t2_decision: string | null;
+  t16_decision: string | null;
+  is_expedited: boolean;
+  closure_date: string | null;
+  hearing_schedule_date: string | null;
+  phm_status: string | null;
+  phm_detail: string | null;
+  phm_flags: string | null;
+  hearing_held_date: string | null;
+  hearing_time: string | null;
+  hearing_timezone: string | null;
+  receipt_date: string | null;
+  first_date_assigned: string | null;
+  request_date: string | null;
+  case_file_appeal_requests: unknown[];
+  case_file_ac_denials: unknown[];
+  on_roster: boolean;
+  case_state: "open" | "closed" | null;
+  docs_last_added: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface CasewellClientList {
-  items: CasewellClientRow[];
+  items: CasewellListItem[];
   next_cursor: string | null;
   total: number;
   page: number;
   page_size: number;
   total_pages: number;
   prev_cursor: string | null;
+  decision_summary: unknown | null;
 }
 
-// Response shape for /api/clients/by-legacy-id — distinct from the general list.
-interface ByLegacyIdRow {
-  legacy_client_id: number;
-  client_id: number;
-  claimant_name: string;
-  resolved_via: string;
-  merged_at: string | null;
-}
-
-interface ByLegacyIdResponse {
-  items: ByLegacyIdRow[];
-  not_found: number[];
-}
-
-/** Full detail shape returned by GET /api/clients/{id}. */
+// Detail endpoint — administrative info; missing decisions, hearing dates, closure_date.
+// Use for roster/validity checks, not for import.
 export interface CasewellClientDetail {
   id: number;
   ere_customer_id: number | null;
@@ -70,6 +107,9 @@ export interface CasewellClientDetail {
   first_name: string;
   last_name: string;
   ssn_last4: string | null;
+  claimant_phone: string | null;
+  claimant_phone_kind: string | null;
+  claimant_phone_state: string | null;
   level: string | null;
   claim_type: string | null;
   status_date: string | null;
@@ -82,10 +122,9 @@ export interface CasewellClientDetail {
   exhibit_count: number;
   multimedia_count: number;
   source: string | null;
-  scraped_at: string | null;
   ssa_account_id: number | null;
   ssa_account_name: string | null;
-  appointed_accounts: unknown[];
+  appointed_accounts: { id: number; name: string; is_primary: boolean }[];
   full_ssn_set: boolean;
   probe_opens_left_today: number | null;
   assigned_user_id: number | null;
@@ -100,102 +139,122 @@ export interface CasewellClientDetail {
   updated_at: string;
 }
 
-export interface CasewellDocument {
-  id: number;
-  document_id: string;
-  document_name: string;
-  section: string | null;
-  exhibit_number: string | null;
-  decision_date: string | null;
-  document_date: string | null;
-  source: string | null;
-  date_from: string | null;
-  date_to: string | null;
-  ef_received_date: string | null;
-  marked: boolean | null;
-  page_count: number;
-  download_status: string | null;
-  file_status: string | null;
-  has_file: boolean;
-  ocr_status: string | null;
-  extraction_status: string | null;
-  download_error: string | null;
-  classified_doc_type: string | null;
-  filed_by_us: boolean | null;
-  created_at: string;
-  updated_at: string;
-}
+// ============================================================================
+// Normalized parsed shape — built from a CasewellListItem
+// ============================================================================
 
-interface CasewellDocumentList {
-  total: number;
-  page: number;
-  page_size: number;
-  total_pages: number;
-  case_documents: CasewellDocument[];
-  exhibits: CasewellDocument[];
-}
-
-/** Normalized shape consumed by the Casewell pull UI and import flow. */
 export interface CasewellParsedCase {
   casewellId: number;
+  legacyClientId: number | null;
   firstName: string;
   lastName: string;
-  last4Ssn: string | null;
+  last4Ssn: string;
   dob: string | null;
-  claimType: string[];
-  claimTypeLabel: string;
-  caseLevel: string | null;
+  claimType: "T2" | "T16" | "T2_T16";
+  claimTypeRaw: string;
+  level: string;
+  status: string | null;
   statusDate: string | null;
-  lastChangeDate: string | null;
-  allegedOnsetDate: string | null;
+  office: string | null;
   applicationDate: string | null;
+  allegedOnsetDate: string | null;
   lastInsuredDate: string | null;
-  assignedUserName: string | null;
-  ssaAccountName: string | null;
-  invalidSsn: boolean;
-  onRoster: boolean;
-  rosterCheckedAt: string | null;
-  legacyClientId: number | null;
-  caseDocumentCount: number;
-  createdAt: string;
-  updatedAt: string;
+  closureDate: string | null;
+  receiptDate: string | null;
+  firstDateAssigned: string | null;
+  hearingScheduleDate: string | null;
+  hearingHeldDate: string | null;
+  hearingTimezone: string | null;
+  t2Decision: string | null;
+  t16Decision: string | null;
+  caseState: "open" | "closed" | null;
+  isExpedited: boolean;
+  phone: string | null;
+  phoneKind: string | null;
+  // Computed decision flags
+  isFavorable: boolean;
+  favorableTypes: string[];
+  isUnfavorable: boolean;
+  decisionPending: boolean;
 }
 
-/** Parse a raw Casewell client detail into the normalized shape. */
-export function parseCasewellClient(raw: CasewellClientDetail): CasewellParsedCase {
-  const rawCt = raw.claim_type ?? "";
-  const claimType = rawCt
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const claimTypeLabel =
-    claimType.length === 0 ? "" : claimType.length === 1 ? claimType[0] : claimType.join(", ");
+// ============================================================================
+// Parse helpers
+// ============================================================================
+
+const normalizeClaimType = (raw: string | null): "T2" | "T16" | "T2_T16" => {
+  const s = (raw || "").toUpperCase();
+  const hasT2 = s.includes("T2");
+  const hasT16 = s.includes("T16");
+  if (hasT2 && hasT16) return "T2_T16";
+  if (hasT16) return "T16";
+  return "T2";
+};
+
+const isFav = (d: string | null): boolean => {
+  if (!d) return false;
+  const s = d.toLowerCase();
+  return s.includes("favorable") && !s.includes("unfavorable");
+};
+
+const isUnfav = (d: string | null): boolean =>
+  !!d && d.toLowerCase().includes("unfavorable");
+
+const hasDecision = (d: string | null): boolean => !!d?.trim();
+
+export const parseCasewellListItem = (item: CasewellListItem): CasewellParsedCase => {
+  const claimType = normalizeClaimType(item.claim_type);
+  const t2Fav = isFav(item.t2_decision);
+  const t16Fav = isFav(item.t16_decision);
+  const t2Unfav = isUnfav(item.t2_decision);
+  const t16Unfav = isUnfav(item.t16_decision);
+  const t2HasDec = hasDecision(item.t2_decision);
+  const t16HasDec = hasDecision(item.t16_decision);
+
+  const favorableTypes: string[] = [];
+  if (t2Fav) favorableTypes.push("T2");
+  if (t16Fav) favorableTypes.push("T16");
+
+  const anyFavorable = t2Fav || t16Fav;
+  const anyUnfavorable =
+    (t2Unfav && !t16Fav) || (t16Unfav && !t2Fav) || (t2Unfav && t16Unfav);
+  const pending =
+    (!t2HasDec && claimType !== "T16") || (!t16HasDec && claimType !== "T2");
 
   return {
-    casewellId: raw.id,
-    firstName: raw.first_name,
-    lastName: raw.last_name,
-    last4Ssn: raw.ssn_last4,
-    dob: raw.dob,
+    casewellId: item.id,
+    legacyClientId: item.legacy_client_id,
+    firstName: item.first_name || "",
+    lastName: item.last_name || "",
+    last4Ssn: (item.ssn_last4 || "").replace(/\D/g, "").slice(-4),
+    dob: item.dob || null,
     claimType,
-    claimTypeLabel,
-    caseLevel: raw.level,
-    statusDate: raw.status_date,
-    lastChangeDate: raw.last_change_date,
-    allegedOnsetDate: raw.alleged_onset_date,
-    applicationDate: raw.application_date,
-    lastInsuredDate: raw.last_insured_date,
-    assignedUserName: raw.assigned_user_name,
-    ssaAccountName: raw.ssa_account_name,
-    invalidSsn: raw.invalid_ssn,
-    onRoster: raw.on_roster,
-    rosterCheckedAt: raw.roster_checked_at,
-    legacyClientId: raw.legacy_client_id,
-    caseDocumentCount: raw.case_document_count,
-    createdAt: raw.created_at,
-    updatedAt: raw.updated_at,
+    claimTypeRaw: item.claim_type || "",
+    level: item.level || "Hearing",
+    status: item.status || null,
+    statusDate: item.status_date || null,
+    office: item.office || null,
+    applicationDate: item.application_date || null,
+    allegedOnsetDate: item.alleged_onset_date || null,
+    lastInsuredDate: item.last_insured_date || null,
+    closureDate: item.closure_date || null,
+    receiptDate: item.receipt_date || null,
+    firstDateAssigned: item.first_date_assigned || null,
+    hearingScheduleDate: item.hearing_schedule_date || null,
+    hearingHeldDate: item.hearing_held_date || null,
+    hearingTimezone: item.hearing_timezone || null,
+    t2Decision: item.t2_decision || null,
+    t16Decision: item.t16_decision || null,
+    caseState: (item.case_state as "open" | "closed") || null,
+    isExpedited: item.is_expedited || false,
+    phone: item.claimant_phone || null,
+    phoneKind: item.claimant_phone_kind || null,
+    isFavorable: anyFavorable,
+    favorableTypes,
+    isUnfavorable: anyUnfavorable && !anyFavorable,
+    decisionPending: pending && !anyFavorable && !anyUnfavorable,
   };
-}
+};
 
 // ============================================================================
 // API methods
@@ -212,7 +271,9 @@ export async function searchClients(
   return request<CasewellClientList>(`/api/clients?${params}`, opts.signal);
 }
 
-/** Get full details for one Casewell case. */
+/** Get administrative detail for one Casewell case.
+ *  Note: this endpoint omits decisions, hearing dates and closure_date.
+ *  Use searchClients + parseCasewellListItem for import data. */
 export async function getClient(
   id: string,
   signal?: AbortSignal,
@@ -220,22 +281,10 @@ export async function getClient(
   return request<CasewellClientDetail>(`/api/clients/${id}`, signal);
 }
 
-/** Get the document list for one Casewell case. */
-export async function getClientDocuments(
-  id: string,
-  signal?: AbortSignal,
-): Promise<CasewellDocumentList> {
-  return request<CasewellDocumentList>(`/api/clients/${id}/documents`, signal);
-}
-
 /**
  * Resolve any number of Chronicle (legacy) client ids into Casewell case ids.
  * Automatically chunks into ≤200-id batches (the API's per-call ceiling).
  * Returns a map from legacy_client_id → Casewell id (as string); unmatched ids are absent.
- *
- * The by-legacy-id endpoint returns all matches in a single `items` array with no
- * cursor pagination. If the response shape ever changes, we throw immediately so
- * the assumption surfaces rather than silently dropping results.
  */
 export async function getClientsByLegacyId(
   legacyIds: number[],
@@ -249,12 +298,14 @@ export async function getClientsByLegacyId(
   for (let i = 0; i < legacyIds.length; i += CHUNK_SIZE) {
     const chunk = legacyIds.slice(i, i + CHUNK_SIZE);
     const params = new URLSearchParams({ ids: chunk.join(",") });
-    const res = await request<ByLegacyIdResponse>(
-      `/api/clients/by-legacy-id?${params}`,
-      signal,
-    );
+    const res = await request<{
+      items: { legacy_client_id: number; client_id: number }[];
+      not_found: number[];
+    }>(`/api/clients/by-legacy-id?${params}`, signal);
     if (!Array.isArray(res.items)) {
-      throw new Error("Casewell by-legacy-id: unexpected response shape (missing items array)");
+      throw new Error(
+        "Casewell by-legacy-id: unexpected response shape (missing items array)",
+      );
     }
     for (const row of res.items) {
       map.set(row.legacy_client_id, String(row.client_id));
